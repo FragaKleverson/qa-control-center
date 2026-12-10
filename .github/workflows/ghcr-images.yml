@@ -1,0 +1,37 @@
+name: QA Control Center images
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: qa-control-center-ghcr
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate release inputs
+        run: node --test ci/ghcr.test.mjs
+      - name: Build and validate images
+        run: node ci/ghcr.mjs build
+      - name: Publish validated images
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ci/ghcr.mjs publish
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qa-images-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qa-ghcr/manifest.json
+          if-no-files-found: error
+          retention-days: 7
