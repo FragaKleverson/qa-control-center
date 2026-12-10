@@ -90,7 +90,11 @@ comitar valores reais nem substituir arquivos locais existentes.
 | Compose | POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, DB_*, JWT_SECRET, REGISTER_TOKEN e portas da configuração selecionada; os nomes completos estão no YAML |
 
 Fora dos modos guardados, backend carrega `backend/.env`; `NODE_ENV=test` seleciona
-`backend/.env.test`. O `.env` da raiz é interpolação do Compose e não substitui
+`backend/.env.test`. Use o modelo único `.env.test.example` da raiz e preencha
+somente a credencial local autorizada. A cópia antiga `.env.test` na raiz é
+ignorada pelo Git e aceita pelo setup legado do Jest se já existir. Nenhum
+modelo autoriza executar testes contra o banco protegido em 5434.
+O `.env` da raiz é interpolação do Compose e não substitui
 esse comportamento na execução Node local. Prisma padrão usa dotenv/config com
 resolução dependente do contexto; conferir CWD/variáveis sem imprimir conteúdo.
 Configurar `NODE_ENV=development` para uso local normal; nunca servir usuários em test.

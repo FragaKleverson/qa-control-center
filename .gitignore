@@ -5,9 +5,14 @@ yarn-error.log
 
 # env
 .env
-.env.local
-.env.test
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+.npmrc
+*.pem
+*.key
+*.pfx
+*.p12
 
 # build
 dist/
@@ -26,7 +31,11 @@ Thumbs.db
 # IDE / tools
 .vs/
 .claude/
-.github/
+
+.github/*
+!.github/workflows/
+.github/workflows/*
+!.github/workflows/ghcr-images.yml
 
 # backend output
 DEBUG_BACKEND.docx
@@ -39,5 +48,4 @@ backend/test-results/
 coverage/
 *.lcov
 .claude/
-.github/
 AGENTS.md
