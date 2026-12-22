@@ -7,7 +7,14 @@ const workflow = '.github/workflows/ghcr-images.yml';
 const platform = 'linux/amd64';
 const shaPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
+export const frontendArgs = Object.freeze({ VITE_API_BASE_URL: 'http://127.0.0.1:13001' });
 const variants = {
+  frontend: {
+    recipe: 'infra/e2e-frontend.Dockerfile',
+    paths: ['package.json', 'package-lock.json', 'index.html', 'vite.config.js', 'nginx.conf', 'src', 'public'],
+    buildArgs: frontendArgs,
+    check: ['sh', '-ec', 'nginx -t && test -s /usr/share/nginx/html/index.html && grep -Fq "$1" /usr/share/nginx/html/assets/*.js', 'check', frontendArgs.VITE_API_BASE_URL],
+  },
   backend: {
     recipe: 'backend/Dockerfile',
     paths: ['package.json', 'package-lock.json', 'src', 'templates', 'prisma.config.ts', 'prisma'],
@@ -67,8 +74,40 @@ function releaseContext() {
 }
 
 export function releaseManifest(meta, images) {
-  return { schemaVersion: 1, appSha: meta.revision, recipeRevision: meta.revision,
+  if (Object.keys(images).length !== Object.keys(variants).length ||
+      !Object.keys(variants).every(key => images[key]?.ref) ||
+      images.frontend.buildArgs?.VITE_API_BASE_URL !== frontendArgs.VITE_API_BASE_URL ||
+      Object.keys(images.frontend.buildArgs).length !== 1)
+    throw new Error('Inventário ou argumentos de build divergentes.');
+  return { schemaVersion: 2, appSha: meta.revision, recipeRevision: meta.revision,
     source: meta.source, platform, workflow, runId: meta.run, runAttempt: meta.attempt, images };
+}
+
+export function pinRecipe(service, recipe, inspectBase) {
+  const expected = service === 'frontend' ? ['node', 'nginx'] : ['node'];
+  const bases = new Map();
+  const pinned = recipe.replace(/^FROM ([\w./:-]+)(?=\s|$)/gm, (_, base) => {
+    const name = base.split(':')[0];
+    if (!expected.includes(name)) throw new Error('Base não prevista.');
+    if (!bases.has(base)) {
+      const prefix = 'docker.io/library/' + name + '@';
+      const reference = inspectBase(base).find((ref) => {
+        const [repo, digest, ...extra] = ref.split('@');
+        return !extra.length && digestPattern.test(digest) &&
+          [name, 'library/' + name, 'docker.io/' + name, 'docker.io/library/' + name].includes(repo);
+      });
+      if (!reference) throw new Error('Digest da base indisponível.');
+      bases.set(base, prefix + reference.split('@')[1]);
+    }
+    return 'FROM ' + bases.get(base);
+  });
+  const pinnedBases = [...new Set(bases.values())];
+  if (pinnedBases.length !== expected.length ||
+      expected.some((name, i) => !pinnedBases[i].startsWith('docker.io/library/' + name + '@')) ||
+      pinned.split('\n').some(line => /^\s*FROM\s/i.test(line) &&
+        !/^FROM docker\.io\/library\/(?:node|nginx)@sha256:[a-f0-9]{64}(?: AS \w+)?\s*$/.test(line)))
+    throw new Error('Bases divergentes da receita.');
+  return { pinned, pinnedBases };
 }
 
 function build(meta) {
@@ -78,7 +117,8 @@ function build(meta) {
   for (const [service, variant] of Object.entries(variants)) {
     const context = path.join(meta.directory, service);
     mkdirSync(context);
-    const inputs = variant.paths.map((name) => 'backend/' + name);
+    const root = service === 'frontend' ? 'frontend' : 'backend';
+    const inputs = variant.paths.map((name) => root + '/' + name);
     const tree = git(['ls-tree', '-rz', meta.revision, '--', ...inputs]);
     assertCleanInputs(tree.split('\0').filter(Boolean).map((entry) => {
       const [header, name] = entry.split('\t');
@@ -88,21 +128,14 @@ function build(meta) {
       input: git(['archive', meta.revision, ...inputs], { binary: true }),
     });
     const recipe = git(['show', meta.revision + ':' + variant.recipe]);
-    const pinned = recipe.replace(/^FROM ([\w./:-]+)(?=\s|$)/gm, (_, base) => {
+    const { pinned, pinnedBases } = pinRecipe(service, recipe, (base) => {
       if (!bases.has(base)) {
         docker(['pull', '--platform', platform, base], { show: true });
         const [image] = JSON.parse(docker(['image', 'inspect', base]));
-        const name = 'node';
-        const reference = image.RepoDigests.find((ref) =>
-          new RegExp('^(?:docker.io/)?(?:library/)?' + name + '@sha256:[a-f0-9]{64}$').test(ref));
-        if (!reference) throw new Error('Digest da base indisponível.');
-        bases.set(base, 'docker.io/library/node@' + reference.split('@')[1]);
+        bases.set(base, image.RepoDigests);
       }
-      return 'FROM ' + bases.get(base);
+      return bases.get(base);
     });
-    if (!/^FROM docker\.io\/library\/node@sha256:[a-f0-9]{64}(?: AS \w+)?$/m.test(pinned) ||
-        pinned.split('\n').some((line) => /^FROM /i.test(line) && !line.includes('@sha256:')))
-      throw new Error('Receita inclui base sem digest.');
     writeFileSync(path.join(context, 'Dockerfile'), pinned + '\n');
     const name = meta.prefix + '-' + (service === 'migrate' ? 'migrator' : service);
     const tag = name + ':sha-' + meta.revision + '-' + meta.run + '-' + meta.attempt;
@@ -112,18 +145,20 @@ function build(meta) {
       'org.opencontainers.image.title': 'QA Control Center ' + service,
       'qa.delivery.recipe-revision': meta.revision,
       'qa.delivery.service': service,
+      ...(variant.buildArgs && { 'qa.delivery.api-url': variant.buildArgs.VITE_API_BASE_URL }),
     };
     docker(['build', '--platform', platform, '--tag', tag,
       ...Object.entries(labels).flatMap(([key, value]) => ['--label', key + '=' + value]),
+      ...Object.entries(variant.buildArgs ?? {}).flatMap(([key, value]) => ['--build-arg', key + '=' + value]),
       ...(service === 'backend' ? ['--target', 'production'] : []), context], { show: true });
     const [built] = JSON.parse(docker(['image', 'inspect', tag]));
     if (built.Os + '/' + built.Architecture !== platform ||
         Object.entries(labels).some(([key, value]) => built.Config.Labels?.[key] !== value) ||
         Object.keys(built.Config.Env ?? {}).some((key) => /DB_PASSWORD|TOKEN|JWT_SECRET/.test(built.Config.Env[key])))
       throw new Error('Validação de metadados da imagem falhou.');
-    docker(['run', '--rm', '--network', 'none', '--entrypoint', 'node', tag, '-e', variant.check], { show: true });
-    images[service] = { tag, name, id: built.Id, bases: [...new Set(
-      [...pinned.matchAll(/^FROM (\S+)/gm)].map((match) => match[1]))] };
+    const [entrypoint, ...args] = service === 'frontend' ? variant.check : ['node', '-e', variant.check];
+    docker(['run', '--rm', '--network', 'none', '--entrypoint', entrypoint, tag, ...args], { show: true });
+    images[service] = { tag, name, id: built.Id, bases: pinnedBases, buildArgs: variant.buildArgs };
   }
   writeFileSync(path.join(meta.directory, 'validated.json'), JSON.stringify(images));
 }
@@ -146,7 +181,7 @@ function publish(meta) {
       const output = docker(['push', item.tag], { env: authEnv });
       const digest = output.match(/digest:\s+(sha256:[a-f0-9]{64})/)?.[1];
       if (!digestPattern.test(digest)) throw new Error('Digest publicado não confirmado.');
-      images[service] = { ref: item.name + '@' + digest, bases: item.bases };
+      images[service] = { ref: item.name + '@' + digest, bases: item.bases, buildArgs: item.buildArgs };
     }
     writeFileSync(path.join(meta.directory, 'manifest.json'),
       JSON.stringify(releaseManifest(meta, images), null, 2) + '\n');
