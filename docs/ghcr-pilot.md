@@ -1,7 +1,6 @@
-# Piloto GHCR para backend e migrator
+# Piloto GHCR para backend, migrator e frontend E2E
 
-O modo de build e execução local permanece disponível. Este piloto não
-distribui frontend, inicia PostgreSQL nem publica imagens automaticamente.
+O modo de build e execução local permanece disponível. O piloto não inicia PostgreSQL nem publica imagens automaticamente.
 
 ## Controle de custo e acesso
 
@@ -18,7 +17,7 @@ distribui frontend, inicia PostgreSQL nem publica imagens automaticamente.
   remanescente, o tipo de repositório e a vigência antes de disparar.
   O piloto usa Ubuntu padrão, limita cada execução a 20 minutos e retém
   apenas o manifesto como artefato de workflow por sete dias.
-- Preserve visibilidade privada dos dois pacotes. O job manual usa
+- Preserve visibilidade privada dos três pacotes. O job manual usa
   GITHUB_TOKEN com contents:read e packages:write. Em **Manage Actions
   access**, conceda leitura ao repositório E2E se houver um consumidor CI.
   Para uso local, use PAT clássico com read:packages, acesso ao pacote
@@ -52,8 +51,8 @@ Fontes oficiais:
    forks ou referências não revisadas.
 3. O job usa contexto extraído do SHA exato, bases fixadas por digest no
    início do run e receitas do mesmo checkout. Inspeciona plataforma e
-   labels, roda uma verificação sem rede e sem banco e publica os dois
-   resultados sequencialmente após ambos serem validados. O backend usa
+   labels, roda uma verificação sem rede e sem banco e publica os três
+   resultados sequencialmente após validar o conjunto. O backend usa
    seu target production. O migrator leva Prisma CLI e os arquivos já
    versionados; o job não aplica migrations.
 4. Consulte o artefato qa-images-<SHA>-<run>-<attempt> do run aprovado.
@@ -65,7 +64,20 @@ Fontes oficiais:
 5. Use o manifesto proveniente do run aprovado. Uma label sozinha não
    demonstra origem. Nesta etapa não há assinatura/atestação. Um push
    parcialmente bem-sucedido pode deixar uma imagem no registro, mas o
-   manifesto só é produzido após os dois pushes confirmados.
+   manifesto só é produzido após os três pushes confirmados.
+
+## Contrato de distribuição E2E
+
+O manifesto v2 contém backend, migrate e frontend do mesmo SHA. O terceiro pacote,
+qa-control-center-frontend, usa infra/e2e-frontend.Dockerfile e as bases Node e
+Nginx por digest. O script ci/ghcr.mjs define o argumento público
+VITE_API_BASE_URL=http://127.0.0.1:13001, grava o valor em
+images.frontend.buildArgs.VITE_API_BASE_URL e na label qa.delivery.api-url.
+O job verifica a configuração do Nginx e a presença do valor no JavaScript compilado.
+Esta imagem serve exclusivamente ao navegador E2E no host. A URL não muda em
+runtime. Não usar como imagem genérica de produção. O consumidor aceita o
+manifesto v1 de duas imagens apenas nos perfis que dispensam frontend e no
+SHA original. Guarde o novo manifesto separadamente do anterior.
 
 ## Uso no E2E
 
