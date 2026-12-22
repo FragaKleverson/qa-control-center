@@ -5,9 +5,10 @@ const vm = require("node:vm");
 const React = require("../../backend/node_modules/react");
 const babel = require("../../backend/node_modules/@babel/core");
 
-let Login, login, navigate, render;
+let Login, login, navigate, render, logoutWarning;
 
 beforeEach(async () => {
+  logoutWarning = null;
   const state = [];
   let cursor = 0;
   function useState(initial) {
@@ -42,7 +43,7 @@ beforeEach(async () => {
   const imports = {
     react: { useState },
     "react-router-dom": { useNavigate: () => navigate },
-    "../contexts/AuthContext": { useAuth: () => ({ login }) },
+    "../contexts/AuthContext": { useAuth: () => ({ login, logoutWarning }) },
     "./Login.css": {},
   };
   const module = new vm.SourceTextModule(code, { context });
@@ -65,6 +66,12 @@ const text = element => React.Children.toArray(element?.props?.children)
   .map(child => typeof child === "object" ? text(child) : child).join("");
 const find = (tree, type) => nodes(tree).find(node => node.type === type);
 const error = tree => nodes(tree).find(node => node.props?.className === "login-error");
+it("exibe aviso de revogação não confirmada", () => {
+  logoutWarning = "Não foi possível confirmar a revogação.";
+  const alert = error(render());
+  expect(alert.props.role).toBe("alert");
+  expect(text(alert)).toBe(logoutWarning);
+});
 function fill(email = "qa@example.invalid", password = "SenhaSintetica@123") {
   const tree = render();
   for (const [id, value] of [["email", email], ["password", password]]) {

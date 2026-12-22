@@ -39,8 +39,9 @@ it('shared auth context is initialized with the same null fallback',async()=>{
 async function auth(stored={}) {
   const hooks=runtime(), context={Provider:'Provider'}, values=new Map(Object.entries(stored));
   const storage={getItem:k=>values.get(k)??null,setItem:jest.fn((k,v)=>values.set(k,v)),removeItem:jest.fn(k=>values.delete(k))};
-  const login=jest.fn();const component=await load('contexts/AuthProvider.jsx',{react:{useState:hooks.useState,useCallback:hooks.useCallback},'../services/api':{authAPI:{login}},'./authContextValue':{AuthContext:context}},{localStorage:storage});
-  const render=()=>{hooks.begin();return component.AuthProvider({children:'Child'}).props.value;};return {render,storage,login};
+  const login=jest.fn(), logout=jest.fn().mockResolvedValue(undefined);
+  const component=await load('contexts/AuthProvider.jsx',{react:hooks,'../services/api':{authAPI:{login,logout}},'./authContextValue':{AuthContext:context}},{localStorage:storage});
+  const render=()=>{hooks.begin();return component.AuthProvider({children:'Child'}).props.value;};return {render,storage,login,logout};
 }
 it('provider preserves stored token/user and authenticated contract',async()=>{
   const p=await auth({qa_token:'old',qa_user:JSON.stringify({id:7,role:'qa'})});expect(p.render()).toMatchObject({token:'old',user:{id:7,role:'qa'},isAuthenticated:true});
@@ -49,7 +50,56 @@ it('login and logout preserve API payload and localStorage keys',async()=>{
   const p=await auth();p.login.mockResolvedValue({token:'new',user:{id:7,role:'reader'}});
   await p.render().login('email','password');expect(p.login).toHaveBeenCalledWith('email','password');
   expect(p.storage.setItem).toHaveBeenCalledWith('qa_token','new');expect(p.storage.setItem).toHaveBeenCalledWith('qa_user',JSON.stringify({id:7,role:'reader'}));
-  expect(p.render().isAuthenticated).toBe(true);p.render().logout();expect(p.render()).toMatchObject({token:null,user:null,isAuthenticated:false});expect(p.storage.removeItem.mock.calls).toEqual([['qa_token'],['qa_user']]);
+  expect(p.render().isAuthenticated).toBe(true);await p.render().logout();expect(p.render()).toMatchObject({token:null,user:null,isAuthenticated:false});expect(p.storage.removeItem.mock.calls).toEqual([['qa_token'],['qa_user']]);
+  expect(p.logout).toHaveBeenCalledWith('new');
+  expect(p.logout.mock.invocationCallOrder[0]).toBeLessThan(p.storage.removeItem.mock.invocationCallOrder[0]);
+});
+it('aguarda o servidor e evita logout duplicado', async()=>{
+  const p=await auth({qa_token:'old'}), pending=defer();
+  p.logout.mockReturnValue(pending.promise);
+  const first=p.render().logout();
+  p.render().logout();
+  expect(p.logout).toHaveBeenCalledTimes(1);
+  expect(p.render().isAuthenticated).toBe(true);
+  pending.resolve();
+  await first;
+  await p.render().logout();
+  expect(p.logout).toHaveBeenCalledTimes(1);
+  expect(p.render()).toMatchObject({isAuthenticated:false,logoutWarning:null});
+});
+it.each([401,503,undefined])('logout sem confirmação (%s) limpa a sessão e permite novo login',async status=>{
+  const p=await auth({qa_token:'old',qa_user:'{"id":7}'});
+  p.logout.mockRejectedValue({status});
+  await p.render().logout();
+  expect(p.render()).toMatchObject({token:null,user:null,logoutWarning:expect.stringContaining('não foi possível confirmar')});
+  expect(p.storage.getItem('qa_token')).toBeNull();
+  expect(p.storage.getItem('qa_user')).toBeNull();
+  p.login.mockResolvedValue({token:'next',user:{id:8}});
+  await p.render().login('e','p');
+  expect(p.render()).toMatchObject({token:'next',logoutWarning:null});
+});
+it('encerra o contexto local sem remover a sessão gravada por outra aba',async()=>{
+  const p=await auth({qa_token:'old',qa_user:'{"id":7}'}), pending=defer();
+  p.logout.mockReturnValue(pending.promise);
+  const first=p.render().logout();
+  p.storage.setItem('qa_token','other');
+  p.storage.setItem('qa_user','{"id":8}');
+  pending.resolve();
+  await first;
+  expect(p.render()).toMatchObject({token:null,user:null});
+  expect(p.storage.getItem('qa_token')).toBe('other');
+  expect(p.storage.getItem('qa_user')).toBe('{"id":8}');
+});
+it('logout antigo não apaga um novo login',async()=>{
+  const p=await auth({qa_token:'old'}), pending=defer();
+  p.logout.mockReturnValue(pending.promise);
+  const first=p.render().logout();
+  p.login.mockResolvedValue({token:'next',user:{id:8}});
+  await p.render().login('e','p');
+  pending.resolve();
+  await first;
+  expect(p.storage.getItem('qa_token')).toBe('next');
+  expect(p.render().token).toBe('next');
 });
 it('failed login does not change token/user or persist data',async()=>{
   const p=await auth();p.login.mockResolvedValue({error:'Denied'});await expect(p.render().login('e','p')).rejects.toThrow('Denied');expect(p.storage.setItem).not.toHaveBeenCalled();expect(p.render().isAuthenticated).toBe(false);

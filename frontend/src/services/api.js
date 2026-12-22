@@ -58,9 +58,11 @@ function apiFetch(url, options = {}) {
   };
   return fetch(url, { ...options, headers }).then((res) => {
     if (res.status === 401) {
-      localStorage.removeItem("qa_token");
-      localStorage.removeItem("qa_user");
-      window.location.href = "/login";
+      if (localStorage.getItem("qa_token") === token) {
+        localStorage.removeItem("qa_token");
+        localStorage.removeItem("qa_user");
+        window.location.href = "/login";
+      }
       throw new Error("Sessão expirada. Faça login novamente.");
     }
     return checkHttpResponse(res);
@@ -69,6 +71,15 @@ function apiFetch(url, options = {}) {
 
 // ==================== AUTH ====================
 export const authAPI = {
+  // O provider controla a saída local, inclusive em caso de 401 ou indisponibilidade.
+  logout: (token) =>
+    fetch(`${API_BASE_URL}/auth/logout`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10000),
+      keepalive: true,
+    }).then(checkHttpResponse),
+
   login: (email, password) =>
     fetch(`${API_BASE_URL}/auth/login`, {
       method: "POST",
