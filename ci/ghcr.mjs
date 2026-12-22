@@ -42,17 +42,64 @@ export function assertCleanInputs(entries) {
   }
 }
 
-function command(executable, args, options = {}) {
-  const result = spawnSync(executable, args, {
-    encoding: options.binary ? null : 'utf8',
-    input: options.input,
-    env: options.env,
-    stdio: [options.input === undefined ? 'ignore' : 'pipe', options.show ? 'inherit' : 'pipe', options.show ? 'inherit' : 'pipe'],
+function redactSensitive(value) {
+  return String(value ?? '')
+    .replace(/\b(?:gh[pousr]|github_pat|glpat|xox[baprs]-|npm_|pypi-|sk-|AKIA)[A-Za-z0-9_\-]+\b/gi, '[redacted]')
+    .replace(/(authorization\s*:\s*(?:basic|bearer)\s+)\S+/gi, '$1[redacted]')
+    .replace(/([a-z][a-z\d+.-]*:\/\/)([^\s/@]+(?::[^\s/@]*)?@)/gi, '$1[redacted]@')
+    .replace(/((?:--?|\/)(?:password|passwd|token|secret)(?:[=\s]+))\S+/gi, '$1[redacted]')
+    .replace(/(authorization\s*:\s*bearer\s+)\S+/gi, '$1[redacted]')
+    .replace(/(password|passwd|token|secret)\s*([=:])\s*\S+/gi, '$1$2[redacted]')
+}
+
+export function sanitizeDiagnostic(value) {
+  return redactSensitive(value)
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 2000) || 'sem diagnóstico do processo';
+}
+
+export function command(executable, args, options = {}) {
+  const { runner = spawnSync, ...spawnOptions } = options;
+  const result = runner(executable, args, {
+    encoding: spawnOptions.binary ? null : 'utf8',
+    input: spawnOptions.input,
+    env: spawnOptions.env,
+    stdio: [spawnOptions.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     maxBuffer: 32 * 1024 * 1024,
   });
-  if (result.status !== 0) throw new Error(executable + ' falhou em ' + args[0] + '.');
-  return options.binary ? result.stdout : result.stdout?.trim();
+  const stdout = spawnOptions.binary ? result.stdout : result.stdout ?? '';
+  const stderr = spawnOptions.binary ? '' : result.stderr ?? '';
+  const safeStdout = spawnOptions.binary ? stdout : redactSensitive(stdout);
+  const safeStderr = spawnOptions.binary ? stderr : redactSensitive(stderr);
+  if (spawnOptions.show) {
+    if (safeStdout) process.stdout.write(safeStdout);
+    if (safeStderr) process.stderr.write(safeStderr);
+  }
+  if (result.error || result.status !== 0) {
+    const exitCode = result.status ?? 'not-started';
+    const diagnostic = sanitizeDiagnostic(safeStderr || result.error?.message);
+    throw new Error(`${executable} falhou em ${args[0]} (exit code ${exitCode}): ${diagnostic}`);
+  }
+  return spawnOptions.binary ? stdout : [safeStdout, safeStderr].filter(Boolean).join('\n').trim();
 }
+
+export function publishError(service, error) {
+  return new Error(`Falha ao publicar ${service}: ${sanitizeDiagnostic(error?.message)}`);
+}
+
+export function publishImage(service, item, push) {
+  let output;
+  try {
+    output = push(item.tag);
+  } catch (error) {
+    throw publishError(service, error);
+  }
+  const digest = output.match(/digest:\s+(sha256:[a-f0-9]{64})/)?.[1];
+  if (!digestPattern.test(digest)) throw new Error(`Digest publicado não confirmado para ${service}.`);
+  return { ref: item.name + '@' + digest, bases: item.bases, buildArgs: item.buildArgs };
+}
+
 const git = (args, options) => command('git', args, options);
 const docker = (args, options) => command('docker', args, options);
 
@@ -184,10 +231,7 @@ function publish(meta) {
     for (const [service, item] of Object.entries(data)) {
       if (docker(['image', 'inspect', '--format', '{{.Id}}', item.tag]) !== item.id)
         throw new Error('Imagem diverge do artefato validado.');
-      const output = docker(['push', item.tag], { env: authEnv });
-      const digest = output.match(/digest:\s+(sha256:[a-f0-9]{64})/)?.[1];
-      if (!digestPattern.test(digest)) throw new Error('Digest publicado não confirmado.');
-      images[service] = { ref: item.name + '@' + digest, bases: item.bases, buildArgs: item.buildArgs };
+      images[service] = publishImage(service, item, tag => docker(['push', tag], { env: authEnv }));
     }
     writeFileSync(path.join(meta.directory, 'manifest.json'),
       JSON.stringify(releaseManifest(meta, images), null, 2) + '\n');
