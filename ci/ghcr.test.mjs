@@ -2,7 +2,133 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { assertCleanInputs, assertReleaseTree, frontendArgs, imageMetadata, pinRecipe, releaseManifest } from './ghcr.mjs';
+import { assertCleanInputs, assertReleaseTree, command, frontendArgs, imageMetadata, pinRecipe, publishError, publishImage, releaseManifest, sanitizeDiagnostic } from './ghcr.mjs';
+
+test('command captura stdout e stderr e mantém os logs quando solicitado', () => {
+  const writes = [];
+  const originalOut = process.stdout.write;
+  const originalErr = process.stderr.write;
+  process.stdout.write = chunk => { writes.push(['stdout', chunk]); return true; };
+  process.stderr.write = chunk => { writes.push(['stderr', chunk]); return true; };
+  try {
+    const result = command('docker', ['push', 'image'], {
+      show: true,
+      runner: (_executable, _args, options) => {
+        assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
+        return { status: 0, stdout: 'digest output', stderr: 'progress output' };
+      },
+    });
+    assert.equal(result, 'digest output\nprogress output');
+    assert.deepEqual(writes, [['stdout', 'digest output'], ['stderr', 'progress output']]);
+  } finally {
+    process.stdout.write = originalOut;
+    process.stderr.write = originalErr;
+  }
+});
+
+test('logs reproduzidos também redigem credenciais', () => {
+  const writes = [];
+  const originalOut = process.stdout.write;
+  const originalErr = process.stderr.write;
+  process.stdout.write = chunk => { writes.push(chunk); return true; };
+  process.stderr.write = chunk => { writes.push(chunk); return true; };
+  try {
+    command('docker', ['push'], {
+      show: true,
+      runner: () => ({ status: 0, stdout: 'token=ghp_example\n', stderr: 'Authorization: Bearer abc\n' }),
+    });
+  } finally {
+    process.stdout.write = originalOut;
+    process.stderr.write = originalErr;
+  }
+  assert.equal(writes.join(''), 'token=[redacted]\nAuthorization: Bearer [redacted]\n');
+});
+
+test('sanitiza Basic, URLs com credenciais, flags e formatos adicionais de token', () => {
+  const diagnostic = sanitizeDiagnostic([
+    'Authorization: Basic dXNlcjpwYXNz',
+    'https://user:password@example.invalid/push',
+    '--password hunter2 --token ghp_example --secret=secret-value',
+    'glpat-example xoxb-example npm_secret pypi-secret sk-example AKIAEXAMPLE',
+  ].join('\n'));
+  assert.doesNotMatch(diagnostic, /dXNlcjpwYXNz|user:password|hunter2|ghp_example|secret-value|glpat-example|xoxb-example|npm_secret|pypi-secret|sk-example|AKIAEXAMPLE/);
+  assert.match(diagnostic, /Authorization: Basic \[redacted\]/);
+  assert.match(diagnostic, /https:\/\/\[redacted\]@example\.invalid/);
+});
+
+test('command retorna stdout e stderr sanitizados preservando digest válido', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const output = command('docker', ['push'], {
+    runner: () => ({ status: 0, stdout: `token=ghp_secret digest: ${digest}`, stderr: 'password=secret' }),
+  });
+  assert.match(output, new RegExp(digest));
+  assert.doesNotMatch(output, /ghp_secret|secret/);
+});
+
+test('command preserva exit code e expõe stderr sanitizado sem credenciais', () => {
+  assert.throws(() => command('docker', ['push', 'image'], {
+    runner: () => ({
+      status: 1,
+      stdout: '',
+      stderr: 'denied token=ghp_example Authorization: Bearer abc password=secret',
+    }),
+  }), error => {
+    assert.match(error.message, /docker falhou em push \(exit code 1\)/);
+    assert.match(error.message, /denied/);
+    assert.doesNotMatch(error.message, /ghp_example|abc|secret/);
+    return true;
+  });
+});
+
+test('diagnósticos longos são limitados e falha de publicação identifica o serviço', () => {
+  assert.equal(sanitizeDiagnostic('linha\n'.repeat(500)).length, 2000);
+  assert.throws(() => { throw publishError('migrator', new Error('push falhou')); }, /Falha ao publicar migrator: push falhou/);
+});
+
+test('falha de uma imagem identifica o serviço e interrompe a sequência de pushes', () => {
+  const pushed = [];
+  const images = [
+    { service: 'frontend', item: { tag: 'frontend', name: 'frontend', bases: [] } },
+    { service: 'backend', item: { tag: 'backend', name: 'backend', bases: [] } },
+  ];
+  assert.throws(() => {
+    for (const { service, item } of images) {
+      publishImage(service, item, tag => {
+        pushed.push(tag);
+        throw new Error('denied');
+      });
+    }
+  }, /Falha ao publicar frontend: denied/);
+  assert.deepEqual(pushed, ['frontend']);
+});
+
+test('push bem-sucedido preserva o digest para frontend, backend e migrator', () => {
+  const digest = 'sha256:' + 'b'.repeat(64);
+  for (const service of ['frontend', 'backend', 'migrator']) {
+    const result = publishImage(service, { tag: service, name: service, bases: ['node'] }, () => `digest: ${digest}`);
+    assert.deepEqual(result, { ref: `${service}@${digest}`, bases: ['node'], buildArgs: undefined });
+  }
+});
+
+test('push rejeita digest ausente ou inválido para cada serviço', () => {
+  for (const service of ['frontend', 'backend', 'migrator']) {
+    for (const output of ['', 'digest: sha256:abc']) {
+      assert.throws(() => publishImage(service, { tag: service, name: service, bases: [] }, () => output),
+        new RegExp(`Digest publicado não confirmado para ${service}`));
+    }
+  }
+});
+
+test('command informa falha de inicialização do processo', () => {
+  assert.throws(() => command('docker', ['push'], {
+    runner: () => ({ status: null, error: new Error('spawn EACCES: token=ghp_secret') }),
+  }), error => {
+    assert.match(error.message, /exit code not-started/);
+    assert.match(error.message, /spawn EACCES/);
+    assert.doesNotMatch(error.message, /ghp_secret/);
+    return true;
+  });
+});
 
 // O runner executa estes testes antes de instalar qualquer dependência da aplicação.
 const workflow = readFileSync(new URL('../.github/workflows/ghcr-images.yml', import.meta.url), 'utf8')
