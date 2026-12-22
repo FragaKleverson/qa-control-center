@@ -383,9 +383,71 @@ A **Fase 5 NÃO está concluída**. Além do item 18, permanecem o cenário inte
 
 ### Campanha E2E de 21/12/2026 — item 18
 
-Os testes de performance existentes foram executados. A capacidade máxima da aplicação permanece indeterminada. Os 39 casos funcionais de API e complemento foram aprovados nesta rodada. As ocorrências do npm audit aguardam triagem. Trivy, ZAP passivo e frontend permanecem bloqueados. ZAP ativo não foi executado. Nenhuma correção foi implementada. O rate limiting permanece inalterado. Resultados e identificadores das execuções em qa-control-center-e2e/docs/non-functional/results.md.
+#### Consolidação dos itens 15, 18 e 26
 
-Registro de acompanhamento da Fase 5. Sem mudança de marcos, encerramento de itens ou autorização de correção. Aplicação `c2979621`, automação `ca371542`. As referências a testes, catálogos e execuções abaixo são relativas ao repositório irmão qa-control-center-e2e. Evidências locais em `test-results/non-functional/<execução>` e `test-results/runs/<execução>`. Prioridades sugeridas. A situação desta seção atualiza as observações históricas dos itens 16 e 17 sem substituir as evidências originais.
+O manifesto v2 do run 50933553748 superou o bloqueio anterior em registry para ade7a0c e E2E c925d0e. UI c0904710b03219cf com 11 de 15 cenários aprovados e três preparações aprovadas. BUG-E2E-001 a 004 reproduzidos. Priorizar o JWT válido após logout (P0). Resources a4de106542aaa2e2 confirmou três links e três URLs Blob retidos após falhas e coleta de lixo. Lighthouse 6deef8ed2b6dbf51 e 68cf626434e4239f com 18 medições em nove rotas, notas de 86 a 100.
+
+Trivy 3da104ede68e1948 registrou 23 ocorrências críticas e 453 altas em quatro imagens. BUG-E2E-005 segue em triagem sem exploração confirmada. ZAP passivo 1f6331aca01793af com dois alertas médios, seis baixos e um informativo. Origem CORS negada recebeu 500 sem autorização. Cobertura ativa ausente. Seis ciclos descartados. Ver detalhes, limitações e evidências em docs/non-functional/results.md do E2E. Defeitos ainda abertos.
+
+#### Reconciliação funcional por ID
+
+A matriz de docs/coverage.md em a6009a1f (2888abede9079b06, c4019e6f6b2b520e, 44abf2116aafa5f4 e 23f08454d36c957c) já registrava 52 aprovações e quatro falhas. A consolidação usa a evidência mais recente de cada ID. A estimativa anterior de 12 IDs de UI foi substituída pelos 15 observados nos relatórios.
+
+| Aplicação | Perfil e execução | Executados | Aprovados | Reprovados |
+| --- | --- | ---: | ---: | ---: |
+| c2979621 | API e1f4006effd1a2cc | 30 | 30 | 0 |
+| c2979621 | Complemento 748c695a2678bf06 | 9 | 9 | 0 |
+| c2979621 | Cadastro 43c4043eb5cf34f2 | 2 | 2 | 0 |
+| ade7a0c1 | UI c0904710b03219cf | 15 | 11 | 4 |
+| **Consolidado** | **IDs distintos** | **56** | **52** | **4** |
+
+Aprovação de 92,86% dos executados. Na suíte implementada, zero bloqueados e zero pendentes de execução. Fora dela, quatro planejados bloqueados entre 60 cenários identificados. Não há outro caso enumerado pendente nesse conjunto. A contagem exclui preparações, o cadastro repetido bf40fe3a41e64600 e reexecuções históricas. Somente a UI foi reexecutada em ade7a0c1. O resultado combinado não certifica uma única versão.
+
+RF-005/RN-005 ainda requer canal sintético para redefinição válida, expiração e reutilização após consumo. Resposta genérica, ausência e token inexistente cobrem apenas parte do fluxo. RF-015/RN-011 depende de plano legado genuíno. Permanecem fora da amostra segurança ativa, sessão autenticada no ZAP, janela de 429, recuperação sustentada, massa de 500 e 1.000 registros, navegador com dataset volumoso e métricas de campo. Outras partições de contrato estão em docs/contract-coverage.md.
+
+#### Consumo medido e limites de interpretação
+
+Em c2979621, os dez cenários k6 somaram 458 requisições, 916 checks aprovados e 20 thresholds atendidos. O p95 agregado por cenário variou de 10,53 a 28,81 ms. Nenhum 429 ou erro HTTP. A API atingiu máximos amostrados independentes de 9,05% de CPU e 46,90 MiB. PostgreSQL atingiu 8,12% e 67,33 MiB. Capacity 4df2589b724f6a6a ficou fora dessa soma, com 140 leituras e nenhuma escrita. Dataset 40c35ce1c275a207 verificou 0 e 100 registros. Os IDs e as séries constam na tabela histórica de performance do E2E. Sem nova carga em ade7a0c1.
+
+Máximos independentes de CPU (%) e memória (MiB) dos serviços em docker-series.json de ade7a0c1. As duas últimas colunas mostram mínimos livres do host em MiB. As séries não medem o custo total dos scanners ou do Chromium.
+
+| Perfil | Amostras | API CPU / RAM | Frontend CPU / RAM | PostgreSQL CPU / RAM | RAM livre | Disco livre |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Trivy | 49 | — | — | — | 4162 | 69258 |
+| ZAP | 30 | 9,60 / 44,48 | 10,79 / 7,844 | 17,77 / 64,57 | 5651 | 65948 |
+| Lighthouse | 10 | 3,82 / 45,43 | 6,66 / 8,418 | 29,02 / 43,18 | 4797 | 65933 |
+| Expandido | 24 | 1,90 / 44,31 | 8,12 / 4,535 | 12,72 / 45,71 | 4610 | 65927 |
+| Resources | 3 | 38,52 / 46,15 | 4,59 / 4,441 | 10,15 / 41,48 | 5610 | 65938 |
+
+Trivy não iniciou serviços da aplicação. O preflight inicial registrou 73.981 MiB livres. A diferença até o mínimo de 65.927 MiB inclui outras atividades do host. Não representa consumo exclusivo. Amostras esparsas podem perder picos.
+
+O npm audit em c2979621 (eb6a3825c53c840c) registrou 83 ocorrências, cinco críticas e 31 altas. Em ade7a0c1, o Trivy registrou 1.481 ocorrências, nove IDs críticos distintos e correção informada em 404 das 476 altas ou críticas. proxy-addr 2.0.7 está nas duas imagens Node. A condição Windows de cross-spawn não se aplica ao Linux das imagens. O servidor Vite não integra o Nginx final. Aplicabilidade e risco residual permanecem em análise. O ZAP observou CSP e proteção contra enquadramento ausentes. Dois alertas baixos são da ferramenta. Sem evidência de exploração.
+
+#### Prioridades propostas e regressão para v1.0.0
+
+A tabela resume a ordem de tratamento. Os registros detalhados do item 18 preservam as evidências e critérios individuais. A prioridade P0 do logout substitui a sugestão inicial P1 pelo acesso confirmado após a saída.
+
+| Prioridade | Escopo | Aceite e regressão |
+| --- | --- | --- |
+| P0 | SEC-02 / BUG-E2E-001 | Logout da UI encerra a sessão local e o mesmo JWT recebe 401. Repetir E2E-AUTH-005 e 006, rota protegida e falha de rede. |
+| P1 | BUG-001 / BUG-E2E-002 | E2E-SUITE-005 mantém apenas B após resposta tardia de A e após mutação. |
+| P1 | RNF-005 / BUG-E2E-005, críticos e altos npm e Trivy | Correlacionar pacote, versão, caminho e ambiente. Repetir auditoria e varredura dos digests candidatos, verificar IP e permissões na topologia prevista e documentar risco residual. |
+| P1 | Cabeçalhos e HTTP 500 na origem negada | Definir resposta de recusa sem 5xx nem liberação indevida. Revalidar as duas origens, /login, /health e /projects, proteção contra enquadramento, CSP e divulgação de versões no ZAP passivo. |
+| P1 | REV-01 a REV-11, histórico de migrations e privilégios | Conferir massa, cadência, escritas, vazão útil e 429 sem relaxar limites. Demonstrar repetibilidade, compatibilidade do schema e menor privilégio em alvo autorizado. |
+| P2 | BUG-002, BUG-003 / BUG-E2E-004 e BUG-004 / BUG-E2E-003 | Revalidar bloqueio de edição finalizada, resposta sem id e limpeza DOCX em sucesso e falha. Repetir E2E-EXEC-002, E2E-REQ-004, E2E-REPORT-004 e Resources com zero links e URLs residuais. |
+| P2 | SEC-01, SEC-03, SEC-04, REV-12, PERF-02, RF-005 e RF-015 | Exercitar armazenamento inválido, sessão, destino da API, coleções paginadas, telemetria por operação e quatro casos bloqueados com dados controlados. |
+| P3 | PERF-01 | Comparar bytes, FCP e LCP antes e depois no mesmo perfil, sem regressão de navegação. |
+
+**Release v1.0.0 sem aprovação para produção.** Critérios propostos para decisão futura no mesmo candidato rastreável:
+
+1. Reexecutar os 56 IDs sem falha e comprovar as regressões dos defeitos. Resolver ou aceitar formalmente cada lacuna com responsável, justificativa e prazo.
+2. Encerrar P0 e P1 impeditivos. Exigir decisão explícita para riscos residuais, inclusive scanner, escopo ativo e sessões. Nenhum crítico ou alto aplicável sem tratamento ou aceite formal.
+3. Validar metas acordadas por operação, recursos, recuperação e frontend com carga representativa. Limiares exploratórios e duas medições por página são insuficientes para aceite.
+4. Demonstrar migrations, recuperação, permissões e descarte seguro. Revisar evidências sem segredos e obter decisão formal da release.
+
+#### Histórico de achados da rodada c2979621 / ca371542
+
+Os estados abaixo refletem a rodada anterior. A consolidação acima prevalece para provisionamento, cobertura, prioridade do logout e presença de pacotes. As referências de evidência são relativas a qa-control-center-e2e. Nenhum marco foi encerrado.
 
 | Identificador | Categoria e estado | Achado e impacto | Evidência | Prioridade | Aceite futuro |
 |---|---|---|---|---|---|
