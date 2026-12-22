@@ -4,7 +4,7 @@ import { useAuth } from "../contexts/AuthContext";
 import "./Login.css";
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, logoutWarning } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
@@ -37,6 +37,7 @@ export default function Login() {
         </div>
 
         <form className="login-form" onSubmit={handleSubmit}>
+          {logoutWarning && <div className="login-error" role="alert">{logoutWarning}</div>}
           {error && <div className="login-error">{error}</div>}
 
           <div className="login-field">

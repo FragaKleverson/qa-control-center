@@ -23,7 +23,7 @@ beforeEach(async () => {
   Object.defineProperty(location, "href", { set: navigate });
   fetchMock = jest.fn().mockRejectedValue(new Error("Fetch sintético não previsto"));
   const context = vm.createContext({
-    URLSearchParams, fetch: fetchMock, localStorage: storage, window: { location },
+    URLSearchParams, AbortSignal, fetch: fetchMock, localStorage: storage, window: { location },
   });
   const module = new vm.SourceTextModule(fs.readFileSync(
     path.join(__dirname, "../src/services/api.js"), "utf8"), {
@@ -50,6 +50,29 @@ function expectSessionPreserved(expected = originalSession) {
 }
 
 describe("API real — autenticação e sessão", () => {
+  it("aguarda a resposta do POST antes de concluir o logout", async () => {
+    const res = response(200, { message: "Logout realizado com sucesso." });
+    await expect(api.authAPI.logout(originalSession.qa_token)).resolves.toBe(res);
+    expectSessionPreserved();
+  });
+
+  it("logout envia o JWT selecionado via POST e propaga falha HTTP", async () => {
+    response(401, {});
+    await expect(api.authAPI.logout("anterior")).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledWith("https://api.example.invalid/auth/logout", expect.objectContaining({
+      method: "POST", headers: { Authorization: "Bearer anterior" }, signal: expect.any(AbortSignal),
+    }));
+    expectSessionPreserved();
+  });
+
+  it("401 atrasado não encerra outra sessão", async () => {
+    response(401, {});
+    const request = api.projectsAPI.getById(42);
+    values.set("qa_token", "novo");
+    await expect(request).rejects.toThrow("Sessão expirada");
+    expectSessionPreserved({ ...originalSession, qa_token: "novo" });
+  });
+
   it("login envia credenciais e retorna dados sem persistir sessão ou enviar Bearer anterior", async () => {
     const data = { token: "token-sintetico-novo", user: { id: 23, role: "reader" } };
     response(200, data);

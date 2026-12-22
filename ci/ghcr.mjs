@@ -110,6 +110,21 @@ export function pinRecipe(service, recipe, inspectBase) {
   return { pinned, pinnedBases };
 }
 
+export function imageMetadata(meta, service) {
+  const variant = variants[service];
+  const name = meta.prefix + '-' + (service === 'migrate' ? 'migrator' : service);
+  const tag = name + ':sha-' + meta.revision + '-' + meta.run + '-' + meta.attempt;
+  const labels = {
+    'org.opencontainers.image.source': meta.source,
+    'org.opencontainers.image.revision': meta.revision,
+    'org.opencontainers.image.title': 'QA Control Center ' + service,
+    'qa.delivery.recipe-revision': meta.revision,
+    'qa.delivery.service': service,
+    ...(variant.buildArgs && { 'qa.delivery.api-url': variant.buildArgs.VITE_API_BASE_URL }),
+  };
+  return { name, tag, labels };
+}
+
 function build(meta) {
   mkdirSync(meta.directory, { recursive: true });
   const bases = new Map();
@@ -137,16 +152,7 @@ function build(meta) {
       return bases.get(base);
     });
     writeFileSync(path.join(context, 'Dockerfile'), pinned + '\n');
-    const name = meta.prefix + '-' + (service === 'migrate' ? 'migrator' : service);
-    const tag = name + ':sha-' + meta.revision + '-' + meta.run + '-' + meta.attempt;
-    const labels = {
-      'org.opencontainers.image.source': meta.source,
-      'org.opencontainers.image.revision': meta.revision,
-      'org.opencontainers.image.title': 'QA Control Center ' + service,
-      'qa.delivery.recipe-revision': meta.revision,
-      'qa.delivery.service': service,
-      ...(variant.buildArgs && { 'qa.delivery.api-url': variant.buildArgs.VITE_API_BASE_URL }),
-    };
+    const { name, tag, labels } = imageMetadata(meta, service);
     docker(['build', '--platform', platform, '--tag', tag,
       ...Object.entries(labels).flatMap(([key, value]) => ['--label', key + '=' + value]),
       ...Object.entries(variant.buildArgs ?? {}).flatMap(([key, value]) => ['--build-arg', key + '=' + value]),
